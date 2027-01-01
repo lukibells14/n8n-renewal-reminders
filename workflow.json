@@ -1,0 +1,235 @@
+{
+  "name": "Renewal Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        48,
+        16
+      ],
+      "id": "8fdcfcee-9ec3-4ac8-8387-57ca516f0eda",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, client_name, email, unit_type,\n       to_char(expiry_date, 'Mon DD, YYYY') AS expires_on,\n       days_left, stage\nFROM (\n  SELECT *, expiry_date - CURRENT_DATE AS days_left,\n         CASE WHEN expiry_date - CURRENT_DATE <= 3 THEN 3\n              WHEN expiry_date - CURRENT_DATE <= 14 THEN 14\n              ELSE 30 END AS stage\n  FROM extinguishers\n) e\nWHERE days_left BETWEEN 0 AND 30\n  AND email IS NOT NULL\n  AND NOT EXISTS (\n    SELECT 1 FROM reminder_log l\n    WHERE l.extinguisher_id = e.id\n      AND l.days_before = e.stage\n      AND l.sent_on >= e.expiry_date - 30\n  );",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        272,
+        16
+      ],
+      "id": "effd0a1b-6abe-4426-aeb8-21f092b63684",
+      "name": "Find expiring units"
+    },
+    {
+      "parameters": {
+        "fromEmail": "sender@example.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "=Your fire extinguisher expires in {{ $json.days_left }} days",
+        "emailFormat": "text",
+        "text": "=Hi {{ $json.client_name }}\n\nYour {{ $json.unit_type }} extinguisher expires on {{ $json.expires_on }}.\nReply to this email to schedule your refill.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        16
+      ],
+      "id": "b5e01940-5b80-4a5e-9cf6-7127e5f192b1",
+      "name": "Send reminder"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "reminder_log",
+          "mode": "list",
+          "cachedResultName": "reminder_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "extinguisher_id": "={{ $('Find expiring units').item.json.id }}",
+            "days_before": "={{ $('Find expiring units').item.json.stage }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "extinguisher_id",
+              "displayName": "extinguisher_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "days_before",
+              "displayName": "days_before",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_on",
+              "displayName": "sent_on",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        720,
+        16
+      ],
+      "id": "914ddc64-8b36-4291-91e3-d75992e3bdfd",
+      "name": "Log reminder"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) AS total,\n       string_agg(client_name || ' - expires ' || to_char(expiry_date, 'Mon DD, YYYY'), E'\\n') AS client_list\nFROM extinguishers\nWHERE expiry_date < CURRENT_DATE\n   OR (email IS NULL AND expiry_date - CURRENT_DATE <= 30)\nHAVING COUNT(*) > 0;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        272,
+        240
+      ],
+      "id": "1f49b34c-7cbb-4e9e-8262-ff24e6673c33",
+      "name": "Find clients to call"
+    },
+    {
+      "parameters": {
+        "fromEmail": "sender@example.com",
+        "toEmail": "team@example.com",
+        "subject": "={{ $json.total }} clients need a call today",
+        "emailFormat": "text",
+        "text": "=These clients have expired units or no email on file:\n\n{{ $json.client_list }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        240
+      ],
+      "id": "b2cf598e-f8b1-420d-b391-a53b9d3860f8",
+      "name": "Send call list"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Find expiring units",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Find clients to call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find expiring units": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Log reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find clients to call": {
+      "main": [
+        [
+          {
+            "node": "Send call list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Manila",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
